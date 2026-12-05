@@ -1,0 +1,72 @@
+#!/bin/bash
+# Links every skill in skills/ into ~/.claude/skills, and installs the launchd job that runs
+# tidy-up's clean-temp.sh every day. Safe to rerun.
+#
+# Usage: ./install [--no-schedule]
+
+set -eu
+
+repo=$(cd "$(dirname "$0")" && pwd)
+schedule=1
+case "${1:-}" in
+  --no-schedule) schedule="" ;;
+  "") ;;
+  *) echo "install: unknown argument: $1" >&2; exit 2 ;;
+esac
+
+mkdir -p "$HOME/.claude/skills"
+for skill in "$repo"/skills/*/; do
+  skill="${skill%/}"
+  name=$(basename "$skill")
+  link="$HOME/.claude/skills/$name"
+  if [ -L "$link" ]; then
+    ln -sfn "$skill" "$link"
+  elif [ -e "$link" ]; then
+    echo "install: $link exists and isn't a link; move it aside first" >&2
+    exit 1
+  else
+    ln -s "$skill" "$link"
+  fi
+  echo "linked $link -> $skill"
+done
+
+[ -n "$schedule" ] || exit 0
+
+label="local.agent-skills.clean-temp"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+log="$HOME/Library/Logs/clean-temp.log"
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$repo/skills/tidy-up/clean-temp.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>5</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>$log</string>
+  <key>StandardErrorPath</key>
+  <string>$log</string>
+</dict>
+</plist>
+EOF
+plutil -lint "$plist" >/dev/null
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$plist"
+echo "scheduled $label daily at 05:00; log in $log"
